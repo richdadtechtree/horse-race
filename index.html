@@ -383,6 +383,94 @@
     z-index: 5;
   }
 
+  /* ============ 결승선 드라마 연출 (막판 스퍼트 / 리플레이 / 포토피니시) ============ */
+  .track-wrap.final-stretch {
+    animation: finalStretchPulse 0.6s ease-in-out infinite;
+  }
+  @keyframes finalStretchPulse {
+    0%, 100% { box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5); }
+    50%      { box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5), 0 0 45px rgba(244, 63, 94, 0.55); }
+  }
+  .speed-lines {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    pointer-events: none;
+    opacity: 0;
+    background: repeating-linear-gradient(100deg, rgba(255,255,255,0.09) 0px, rgba(255,255,255,0.09) 2px, transparent 2px, transparent 46px);
+    transition: opacity 0.3s ease;
+  }
+  .track-wrap.final-stretch .speed-lines {
+    opacity: 1;
+    animation: speedLineMove 0.25s linear infinite;
+  }
+  @keyframes speedLineMove {
+    from { background-position: 0 0; }
+    to   { background-position: -220px 0; }
+  }
+  .track-wrap.final-stretch .horse.running .emoji { animation-duration: 0.5s; }
+
+  /* 결승선 리플레이 (슬로모션 재생) */
+  .track-wrap.replay-mode .track { filter: contrast(1.15) saturate(1.25); }
+  .track-wrap.replay-mode .horse .emoji { animation-duration: 0.6s; }
+  .track-wrap.replay-mode::before,
+  .track-wrap.replay-mode::after {
+    content: '';
+    position: absolute;
+    left: 0; right: 0;
+    height: 28px;
+    background: #000;
+    z-index: 6;
+    pointer-events: none;
+  }
+  .track-wrap.replay-mode::before { top: 0; }
+  .track-wrap.replay-mode::after  { bottom: 0; }
+  .replay-banner {
+    position: absolute;
+    top: 14px; left: 14px;
+    z-index: 7;
+    background: rgba(225, 29, 72, 0.9);
+    color: #fff;
+    font-weight: 800;
+    font-size: 13px;
+    letter-spacing: 2px;
+    padding: 6px 14px;
+    border-radius: 8px;
+    display: none;
+    align-items: center;
+    gap: 6px;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+  }
+  .replay-banner.show { display: flex; animation: replayBlink 1s infinite; }
+  @keyframes replayBlink { 0%, 100% { opacity: 1; } 50% { opacity: 0.55; } }
+
+  /* 카메라 플래시 (포토피니시) */
+  .camera-flash {
+    position: absolute;
+    inset: 0;
+    background: #fff;
+    z-index: 8;
+    pointer-events: none;
+    opacity: 0;
+    animation: flashPop 0.45s ease-out forwards;
+  }
+  @keyframes flashPop {
+    0%   { opacity: 0.85; }
+    100% { opacity: 0; }
+  }
+  .countdown.photo-finish {
+    flex-direction: column;
+    gap: 6px;
+    font-size: clamp(24px, 5vw, 40px);
+    text-align: center;
+  }
+  .countdown.photo-finish .pf-sub {
+    font-size: 15px;
+    color: #94a3b8;
+    font-weight: 600;
+    letter-spacing: 2px;
+  }
+
   /* ============ 카운트다운 오버레이 ============ */
   .countdown {
     position: absolute;
@@ -571,6 +659,7 @@
   <div class="track-wrap" id="trackWrap">
     <div class="track" id="track"></div>
     <div class="countdown" id="countdown">3</div>
+    <div class="replay-banner" id="replayBanner">🎬 <span>REPLAY</span></div>
   </div>
 
   <!-- 결과 화면 -->
@@ -614,12 +703,17 @@ let raceRunning = false;
 let finishOrder = [];
 let lastTime = 0;
 let commentLock = 0;
+let finalStretchTriggered = false;
+let slowMoActive = false;
+let slowMoTimer = 0;
+let photoFinishPending = false;
 
 // ---------- DOM 참조 ----------
 const $ = id => document.getElementById(id);
 const setupEl = $('setup'), trackEl = $('track'), trackWrap = $('trackWrap');
 const commentaryEl = $('commentary'), commentText = $('commentText');
 const countdownEl = $('countdown'), resultEl = $('result');
+const replayBanner = $('replayBanner');
 
 // ---------- 효과음 (Web Audio API) ----------
 let audioCtx = null;
@@ -674,6 +768,16 @@ function setupRace() {
   trackEl.innerHTML = '';
   finishOrder = [];
   horses = [];
+  finalStretchTriggered = false;
+  slowMoActive = false;
+  slowMoTimer = 0;
+  photoFinishPending = false;
+  trackWrap.classList.remove('final-stretch', 'replay-mode');
+  replayBanner.classList.remove('show');
+
+  const speedLines = document.createElement('div');
+  speedLines.className = 'speed-lines';
+  trackEl.appendChild(speedLines);
 
   const isMobile = window.innerWidth <= 520;
   const laneH = isMobile ? 78 : 90;
@@ -744,8 +848,17 @@ function startRace() {
 
 function loop(now) {
   if (!raceRunning) return;
-  const dt = Math.min((now - lastTime) / 1000, 0.05);
+  const rawDt = Math.min((now - lastTime) / 1000, 0.05);
   lastTime = now;
+  let dt = rawDt;
+  if (slowMoActive) {
+    dt *= 0.4; // 막판 슬로우모션
+    slowMoTimer -= rawDt;
+    if (slowMoTimer <= 0) {
+      slowMoActive = false;
+      trackWrap.classList.remove('final-stretch');
+    }
+  }
   commentLock -= dt;
 
   const trackW = trackEl.clientWidth;
@@ -833,23 +946,45 @@ function loop(now) {
     if (h.progress >= 1) {
       h.progress = 1;
       h.state = 'finished';
+      h.finishTime = now;
       h.el.classList.remove('running', 'carrot-boost', 'banana-slip', 'lightning-shocked');
       finishOrder.push(h);
-      
+
       if (finishOrder.length === 1) {
         say(pick(COMMENTS.finish(h.name)), 3);
         playBeep([523, 659, 784, 1046, 1318], 0.6, 'sine', 0.2); // 우승 팡파레
       }
-      
-      const badge = h.el.querySelector('.rank-badge');
-      badge.style.display = 'block';
-      badge.textContent = ['🥇','🥈','🥉'][finishOrder.length-1] || finishOrder.length + '등';
+      if (finishOrder.length === 2) {
+        photoFinishPending = (finishOrder[1].finishTime - finishOrder[0].finishTime) < 350;
+      }
+
+      const rank = finishOrder.length;
+      if (photoFinishPending && rank <= 2) {
+        // 초박빙 1·2위는 포토피니시 판정 전까지 등수 비공개
+      } else {
+        const badge = h.el.querySelector('.rank-badge');
+        badge.style.display = 'block';
+        badge.textContent = ['🥇','🥈','🥉'][rank-1] || rank + '등';
+      }
     }
 
     // 화면 좌표 업데이트
     const x = startX + (finishX - startX) * h.progress;
     h.el.style.transform = `translateX(${x}px)`;
   });
+
+  // 막판 스퍼트 연출 트리거 (슬로우모션 + 화면 줌인)
+  if (!finalStretchTriggered && finishOrder.length === 0) {
+    const leadProgress = Math.max(...horses.map(h => h.progress));
+    if (leadProgress >= 0.86) {
+      finalStretchTriggered = true;
+      slowMoActive = true;
+      slowMoTimer = 1.6;
+      trackWrap.classList.add('final-stretch');
+      say('막판 최종 스퍼트!! 결승선이 코앞입니다!!', 2.2);
+      playBeep([440, 494, 554, 659], 0.5, 'triangle', 0.16);
+    }
+  }
 
   // 근접 접전 상황 중계
   const running = horses.filter(h => h.state !== 'finished');
@@ -865,10 +1000,93 @@ function loop(now) {
   // 전체 골인 시 완주 처리
   if (finishOrder.length === horses.length) {
     raceRunning = false;
-    setTimeout(showResult, 800);
+    trackWrap.classList.remove('final-stretch');
+    setTimeout(() => playReplay(photoFinishPending), 500);
     return;
   }
   requestAnimationFrame(loop);
+}
+
+// ================== 4-1. 결승선 리플레이 & 포토피니시 ==================
+function playReplay(isPhotoFinish) {
+  const top = finishOrder.slice(0, Math.min(3, finishOrder.length));
+  trackWrap.classList.add('replay-mode');
+  replayBanner.classList.add('show');
+  say('🎬 결승선 리플레이!', 3);
+  playBeep([392, 440], 0.3, 'sine', 0.12);
+
+  const trackW = trackEl.clientWidth;
+  const isMobile = window.innerWidth <= 520;
+  const startX = isMobile ? 45 : 70;
+  const finishX = trackW - (isMobile ? 85 : 105);
+  const rewindX = startX + (finishX - startX) * 0.8;
+
+  top.forEach(h => {
+    h.el.style.transition = 'none';
+    h.el.style.transform = `translateX(${rewindX}px)`;
+    h.el.classList.add('running');
+  });
+
+  void trackEl.offsetWidth; // 강제 리플로우로 트랜지션 재적용
+
+  setTimeout(() => {
+    top.forEach(h => {
+      h.el.style.transition = 'transform 1.5s cubic-bezier(0.22, 0.61, 0.36, 1)';
+      h.el.style.transform = `translateX(${finishX}px)`;
+    });
+  }, 40);
+
+  setTimeout(() => {
+    top.forEach(h => {
+      h.el.style.transition = '';
+      h.el.classList.remove('running');
+    });
+    trackWrap.classList.remove('replay-mode');
+    replayBanner.classList.remove('show');
+    if (isPhotoFinish) {
+      photoFinishJudge();
+    } else {
+      showResult(false);
+    }
+  }, 1750);
+}
+
+function photoFinishJudge() {
+  countdownEl.classList.add('photo-finish');
+  countdownEl.style.display = 'flex';
+  countdownEl.innerHTML = '📸 사진 판정 중...<span class="pf-sub">WHO WON?</span>';
+  playBeep([300, 320, 300, 320], 1.0, 'sine', 0.08);
+
+  spawnCameraFlash(200);
+  spawnCameraFlash(550);
+  spawnCameraFlash(900);
+
+  setTimeout(() => {
+    countdownEl.style.display = 'none';
+    countdownEl.classList.remove('photo-finish');
+    countdownEl.innerHTML = '';
+
+    [finishOrder[0], finishOrder[1]].forEach((h, i) => {
+      if (!h) return;
+      const badge = h.el.querySelector('.rank-badge');
+      badge.style.display = 'block';
+      badge.textContent = ['🥇','🥈'][i];
+    });
+
+    say(`📸 포토피니시! 근소한 차이로 ${finishOrder[0].name} 우승!`, 3);
+    playBeep([659, 784, 988, 1318], 0.5, 'sine', 0.2);
+    showResult(true);
+  }, 1500);
+}
+
+function spawnCameraFlash(delay) {
+  setTimeout(() => {
+    const flash = document.createElement('div');
+    flash.className = 'camera-flash';
+    trackWrap.appendChild(flash);
+    playBeep(1600, 0.05, 'square', 0.05);
+    setTimeout(() => flash.remove(), 500);
+  }, delay);
 }
 
 function spawnDust(h) {
@@ -890,9 +1108,11 @@ function say(text, lock = 1) {
 }
 
 // ================== 5. 결과 화면 시상대 ==================
-function showResult() {
+function showResult(isPhotoFinish) {
   resultEl.style.display = 'flex';
-  $('winnerLine').textContent = `🏆 우승: ${finishOrder[0].name}!`;
+  $('winnerLine').textContent = isPhotoFinish
+    ? `📸 포토피니시 우승: ${finishOrder[0].name}!`
+    : `🏆 우승: ${finishOrder[0].name}!`;
 
   const podiumEl = $('podium');
   podiumEl.innerHTML = '';
