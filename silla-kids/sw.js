@@ -1,7 +1,8 @@
 /* 경주 신라 탐험대 아이 전용 PWA — Service Worker
  * 전략: 프리캐시 + cache-first (GET · 동일 origin) → 완전 오프라인 동작
+ *       외부 도메인(Firebase RTDB 등) 요청은 가로채지 않고 네트워크로 그대로 통과 (캐시 안 함)
  */
-const CACHE_NAME = "silla-kids-v1";
+const CACHE_NAME = "silla-kids-v2";
 const PRECACHE_URLS = [
   "./",
   "./index.html",
@@ -45,6 +46,7 @@ self.addEventListener("fetch", function (event) {
   if (req.method !== "GET") return;
 
   const url = new URL(req.url);
+  // Firebase RTDB 등 외부 도메인 요청은 캐시하지 않고 네트워크로 그대로 통과
   if (url.origin !== self.location.origin) return;
 
   event.respondWith(

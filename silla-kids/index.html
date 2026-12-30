@@ -290,6 +290,14 @@
   .quiz-ht { margin: 0 0 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
   .quiz-ht-tip { font-size: 12px; font-weight: 700; color: #8a5a00; }
 
+
+  /* 📤 부모님께 전송 */
+  .chip-btn.send-btn { background: #1f3a8a; border-color: #1f3a8a; color: #fff; font-size: 15px; padding: 12px 18px;
+    box-shadow: 0 4px 14px rgba(31, 58, 138, 0.28); }
+  .chip-btn.send-btn:disabled { opacity: 0.6; }
+  .send-msg { margin: 8px 0 0; font-size: 13.5px; font-weight: 800; color: var(--muted); }
+  .send-msg.ok { color: #175449; }
+  .send-msg.err { color: #b03a2e; }
 </style>
 </head>
 <body>
@@ -533,6 +541,7 @@
     </div>
     <div class="report-actions">
       <button type="button" class="chip-btn primary" id="buildReportBtn" onclick="buildReport()">🏁 최종 탐험 리포트 만들기</button>
+      <button type="button" class="chip-btn send-btn" id="sendReportBtn" onclick="sendReportToParent()">📤 부모님께 전송</button>
     </div>
     <div id="reportPreview" class="report-preview"></div>
     <div id="reportExport" class="report-export" style="display:none;">
@@ -544,6 +553,7 @@
       <p class="report-hint" id="reportHint"></p>
       <textarea id="reportCodeBox" class="report-code" readonly style="display:none;"></textarea>
     </div>
+    <p id="sendReportMsg" class="send-msg" aria-live="polite"></p>
   </div>
 
 </div>
@@ -1351,13 +1361,8 @@ function badgeFor(r) {
   return "🌱 신라 탐험 새싹";
 }
 
-function buildReport() {
+function composeReport() {
   const name = (state.name || "").trim();
-  if (!name) {
-    showToast("먼저 내 이름을 적거나 은수·은성·은설 중에 골라 주세요!");
-    const inp = document.getElementById("explorerName");
-    if (inp) { inp.scrollIntoView({ behavior: "smooth", block: "center" }); try { inp.focus(); } catch (e) {} }
-  }
   const st = currentStats();
   const r = {
     v: 1, app: "gyeongju-silla-report", createdAt: new Date().toISOString(),
@@ -1372,6 +1377,17 @@ function buildReport() {
   const doneSum = r.stamps.count + r.quizzes.correct + r.treasure.done + r.photo.done + r.mission.done;
   const totalSum = r.stamps.total + r.quizzes.total + r.treasure.total + r.photo.total + r.mission.total;
   r.pct = totalSum ? Math.round(doneSum / totalSum * 100) : 0;
+  return r;
+}
+
+function buildReport() {
+  const name = (state.name || "").trim();
+  if (!name) {
+    showToast("먼저 내 이름을 적거나 은수·은성·은설 중에 골라 주세요!");
+    const inp = document.getElementById("explorerName");
+    if (inp) { inp.scrollIntoView({ behavior: "smooth", block: "center" }); try { inp.focus(); } catch (e) {} }
+  }
+  const r = composeReport();
   lastReport = r;
   renderReportPreview(r);
   document.getElementById("reportExport").style.display = "block";
@@ -1478,6 +1494,76 @@ function shareReport() {
   }
 }
 
+/* ---------- 📤 부모님께 전송 (Firebase RTDB · 와이파이 연결 시) ---------- */
+const CLOUD_ROOT = "https://ai-office-fbc6e-default-rtdb.firebaseio.com/silla-trip-2026/7pqkx0zvvvqzycpx";
+const LAST_SEND_KEY = "gyeongju_silla_last_send_v1";
+
+function childKeyFor(name) {
+  const k = String(name || "").replace(/[.#$\/\[\]]/g, "").trim();
+  return k || "이름없음";
+}
+
+function setSendMsg(text, kind) {
+  const el = document.getElementById("sendReportMsg");
+  if (!el) return;
+  el.className = "send-msg" + (kind ? " " + kind : "");
+  el.textContent = text;
+}
+
+function restoreSendMsg() {
+  try {
+    const raw = localStorage.getItem(LAST_SEND_KEY);
+    if (!raw) return;
+    const o = JSON.parse(raw);
+    if (o && o.sentAt) setSendMsg("📤 마지막 전송: " + fmtTime(o.sentAt) + " (" + (o.name || "") + ")", "ok");
+  } catch (e) {}
+}
+
+function sendReportToParent() {
+  const name = (state.name || "").trim();
+  if (!name) {
+    setSendMsg("먼저 탐험대원 이름을 골라 주세요! (은수·은성·은설)", "err");
+    showToast("먼저 내 이름을 적거나 은수·은성·은설 중에 골라 주세요!");
+    const inp = document.getElementById("explorerName");
+    if (inp) { inp.scrollIntoView({ behavior: "smooth", block: "center" }); try { inp.focus(); } catch (e) {} }
+    return;
+  }
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    setSendMsg("📶 지금은 오프라인이에요. 와이파이에 연결한 뒤 다시 눌러 주세요!", "err");
+    showToast("📶 지금은 오프라인이에요. 와이파이에 연결한 뒤 다시 눌러 주세요!");
+    return;
+  }
+  const btn = document.getElementById("sendReportBtn");
+  if (btn && btn.disabled) return;
+  const r = composeReport();
+  lastReport = r;
+  renderReportPreview(r);
+  const ex = document.getElementById("reportExport");
+  if (ex) ex.style.display = "block";
+  const sentAt = new Date().toISOString();
+  const payload = Object.assign({}, r, { sentAt: sentAt });
+  const url = CLOUD_ROOT + "/" + encodeURIComponent(childKeyFor(name)) + ".json";
+  if (btn) btn.disabled = true;
+  setSendMsg("📤 부모님 화면으로 전송하는 중…", "");
+  fetch(url, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  }).then(function (res) {
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    return res;
+  }).then(function () {
+    try { localStorage.setItem(LAST_SEND_KEY, JSON.stringify({ sentAt: sentAt, name: name })); } catch (e) {}
+    setSendMsg("✅ 부모님 화면으로 전송했어요! (" + fmtTime(sentAt) + ")", "ok");
+    showToast("✅ 부모님 화면으로 전송했어요!");
+  }).catch(function () {
+    setSendMsg("📶 지금은 오프라인이에요. 와이파이에 연결한 뒤 다시 눌러 주세요! (내 기록은 그대로 있어요)", "err");
+    showToast("📶 전송하지 못했어요 — 와이파이 연결 후 다시 눌러 주세요!");
+  }).then(function () {
+    if (btn) btn.disabled = false;
+  });
+}
+
 renderStampGrid();
 renderQuizzes();
 renderHidden();
@@ -1485,6 +1571,7 @@ markHiddenBadges();
 bindInputs();
 updateProgress();
 syncNameChips();
+restoreSendMsg();
 
 </script>
 
