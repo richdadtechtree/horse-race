@@ -2,7 +2,7 @@
  * 전략: 프리캐시 + cache-first (GET · 동일 origin) → 완전 오프라인 동작
  *       외부 도메인(Firebase RTDB 등) 요청은 가로채지 않고 네트워크로 그대로 통과 (캐시 안 함)
  */
-const CACHE_NAME = "silla-parent-v1";
+const CACHE_NAME = "silla-parent-v2";
 const PRECACHE_URLS = [
   "./",
   "./index.html",

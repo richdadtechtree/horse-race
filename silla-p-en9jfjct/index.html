@@ -2,7 +2,7 @@
 <html lang="ko">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no, viewport-fit=cover">
 <!-- PWA: 부모님용 홈 화면 설치·오프라인 실행 -->
 <link rel="manifest" href="./manifest.webmanifest">
 <meta name="theme-color" content="#1f2a5c">
@@ -441,6 +441,11 @@
   .sync-msg { margin: 8px 0 0; font-size: 13.5px; font-weight: 800; color: var(--muted); }
   .sync-msg.ok { color: var(--jade); }
   .sync-msg.err { color: var(--rose); }
+
+  /* ===== 모바일 확대/축소 방지 (핀치 줌 · 더블탭 줌 · 입력창 포커스 자동 확대) ===== */
+  html, body { touch-action: pan-x pan-y; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+  button, input, textarea, select, a, label, .tab-btn, .chip-btn, .opt-btn, .stamp-btn, .mini-stamp, .name-chip, .modal-btn, .lock-btn, .sync-btn, .rc-del { touch-action: manipulation; }
+  .explorer-bar input, .note-box textarea, .import-code, .report-code { font-size: 16px; }
 </style>
 </head>
 <body class="locked">
@@ -2315,6 +2320,18 @@ syncNameChips();
       console.warn("[PWA] Service Worker 등록 실패:", err);
     });
   });
+})();
+</script>
+<script>
+/* ===== 모바일 확대/축소 방지 보조 가드 (iOS Safari 핀치 줌 차단) ===== */
+(function () {
+  // iOS Safari gesture 이벤트(핀치 줌) 차단
+  document.addEventListener("gesturestart", function (e) { e.preventDefault(); }, { passive: false });
+  document.addEventListener("gesturechange", function (e) { e.preventDefault(); }, { passive: false });
+  // 두 손가락 이상 멀티터치(핀치) 시작 차단 — 한 손가락 스크롤·탭·입력은 그대로 동작
+  document.addEventListener("touchstart", function (e) {
+    if (e.touches && e.touches.length > 1) { e.preventDefault(); }
+  }, { passive: false });
 })();
 </script>
 </body>
